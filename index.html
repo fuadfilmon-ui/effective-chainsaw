@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="am">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Scream & Win Web3 | Building Edition</title>
+    <script src="https://cdn.jsdelivr.net/npm/phaser@3.60.0/dist/phaser-arcade-physics.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/6.7.0/ethers.umd.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        body { margin: 0; background: #050509; font-family: 'Orbitron', sans-serif; color: white; display: flex; justify-content: center; align-items: center; height: 100vh; overflow: hidden; }
+        #game-ui { position: relative; width: 380px; height: 680px; border: 4px solid #1a1a2e; border-radius: 25px; box-shadow: 0 0 60px rgba(0,255,204,0.15); background: #000; overflow: hidden; }
+        
+        /* Dashboard */
+        #dashboard { position: absolute; top: 0; width: 100%; height: 90px; background: rgba(10, 10, 20, 0.9); z-index: 100; display: flex; justify-content: space-around; align-items: center; border-bottom: 2px solid #1a1a2e; }
+        .stat { text-align: center; }
+        .stat-val { font-size: 18px; color: #00ffcc; display: block; font-weight: bold;}
+        .stat-label { font-size: 10px; color: #888; text-transform: uppercase; letter-spacing: 1px;}
+
+        /* Cashout Section */
+        #action-area { position: absolute; bottom: 30px; width: 100%; display: flex; flex-direction: column; align-items: center; z-index: 100; }
+        #cashout-btn { width: 85%; padding: 18px; font-size: 22px; font-weight: bold; background: linear-gradient(45deg, #00ffcc, #0099ff); color: #000; border: none; border-radius: 15px; cursor: pointer; display: none; box-shadow: 0 5px 20px rgba(0, 255, 204, 0.4); transition: transform 0.1s; font-family: 'Orbitron';}
+        #cashout-btn:active { transform: scale(0.95); }
+
+        /* Overlay */
+        #overlay { position: absolute; width: 100%; height: 100%; background: rgba(5, 5, 10, 0.98); z-index: 200; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 30px; box-sizing: border-box; border-radius: 20px;}
+        .btn-main { padding: 18px 50px; background: #00ffcc; color: #000; border: none; border-radius: 10px; font-size: 18px; font-weight: bold; cursor: pointer; margin-top: 25px; font-family: 'Orbitron'; box-shadow: 0 0 15px rgba(0,255,204,0.3);}
+        
+        #multiplier-display { position: absolute; top: 35%; width: 100%; text-align: center; font-size: 70px; font-weight: bold; color: #fff; text-shadow: 0 0 25px #00ffcc; z-index: 50; pointer-events: none; font-family: 'Orbitron';}
+        #warning-zone { position: absolute; top: 100px; width: 100%; text-align: center; color: #ff4444; font-size: 16px; font-weight: bold; z-index: 50; visibility: hidden; letter-spacing: 1px;}
+        
+        /* Volume Meter */
+        #vol-meter { position: absolute; left: 15px; bottom: 120px; width: 12px; height: 150px; background: rgba(255,255,255,0.1); border-radius: 6px; z-index: 50; overflow: hidden; border: 1px solid rgba(255,255,255,0.2);}
+        #vol-fill { position: absolute; bottom: 0; width: 100%; height: 0%; background: linear-gradient(0deg, #00ff00 0%, #ffff00 70%, #ff0000 100%); transition: height 0.05s ease-out; }
+    </style>
+</head>
+<body>
+
+<div id="game-ui">
+    <div id="dashboard">
+        <div class="stat"><span class="stat-label">Wallet</span><span id="wallet-status" class="stat-val">Not Linked</span></div>
+        <div class="stat"><span class="stat-label">Bet Amount</span><span id="bet-display" class="stat-val">0.00 ETH</span></div>
+    </div>
+
+    <div id="multiplier-display">1.00x</div>
+    <div id="warning-zone">⚠️ ዝም በል! (SILENT ZONE)</div>
+    
+    <div id="vol-meter"><div id="vol-fill"></div></div>
+
+    <div id="action-area">
+        <button id="cashout-btn" onclick="handleCashout()">CASHOUT</button>
+    </div>
+
+    <div id="overlay">
+        <h1 style="color: #00ffcc; font-size: 36px; margin-bottom: 10px;">SCREAM & WIN</h1>
+        <p style="color: #aaa; font-size: 14px; line-height: 1.6;">ህንፃው ሳይፈርስ ጩህ! በጮህክ ቁጥር አየር ላይ ትቆያለህ። Multiplier-ኡ ሲጨምር በጊዜ 'Cashout' አድርግ።</p>
+        <input type="number" id="betInput" placeholder="Bet Amount (e.g. 0.01 ETH)" style="padding: 15px; border-radius: 8px; border: 2px solid #1a1a2e; background: #0a0a12; color: white; width: 80%; margin-top: 20px; font-family: 'Orbitron'; text-align: center;">
+        <button class="btn-main" onclick="startProfessionalGame()">CONNECT & PLAY</button>
+    </div>
+
+    <div id="phaser-app"></div>
+</div>
+
+<script>
+    let game, player, building, analyser, dataArray;
+    let multiplier = 1.00;
+    let isPlaying = false;
+    let isSilentZone = false;
+    let betAmount = 0;
+    let buildingHealth = 100;
+
+    // --- የ Phaser.js የጨዋታ አወቃቀር ---
+    const config = {
+        type: Phaser.AUTO,
+        width: 380,
+        height: 680,
+        parent: 'phaser-app',
+        backgroundColor: '#050509',
+        physics: { default: 'arcade', arcade: { gravity: { y: 1000 }, debug: false } },
+        scene: { preload, create, update }
+    };
+
+    function preload() {
+        // --- እውነተኛ ምስሎችን ከውጭ እንጭናለን ---
+        // የጀርባ ከተማ
+        this.load.image('city', 'https://labs.phaser.io/assets/skies/city.png');
+        
+        // እውነተኛ የህንፃ ምስል (ባለ ብዙ ፎቅ)
+        this.load.image('building_img', 'https://labs.phaser.io/assets/sprites/beijing.png'); 
+        
+        // ተጫዋቹ (ሮኬት/ሰውዬ)
+        this.load.image('hero', 'https://labs.phaser.io/assets/sprites/shmup-ship.png');
+        
+        // የፍርስራሽ ድንጋዮች
+        this.load.image('debris', 'https://labs.phaser.io/assets/sprites/tinycar.png'); // ጊዜያዊ ድንጋይ
+    }
+
+    function create() {
+        // የጀርባ ሰማይ/ከተማ
+        this.add.image(190, 340, 'city').setScale(2).setAlpha(0.2);
+
+        // --- ህንፃውን መፍጠር ---
+        building = this.physics.add.sprite(190, 850, 'building_img') // ከመሬት በታች ይጀምራል
+            .setScale(1.8) // ህንፃው ትልቅ እንዲሆን
+            .setTint(0x333344) // የህንፃ ቀለም
+            .setImmovable(true);
+        building.body.allowGravity = false; // ህንፃው በስበት አይወድቅም
+
+        // --- ተጫዋቹን መፍጠር ---
+        player = this.physics.add.sprite(190, 400, 'hero')
+            .setScale(1.5)
+            .setTint(0x00ffcc) // አረንጓዴ ቀለም
+            .setCollideWorldBounds(true); // ከስክሪን እንዳይወጣ
+        
+        // ከህንፃው ጋር እንዲጋጭ
+        this.physics.add.collider(player, building);
+    }
+
+    // --- ጨዋታውን የማስጀመሪያ ፋንክሽን ---
+    async function startProfessionalGame() {
+        const input = document.getElementById('betInput').value;
+        if (!input || input <= 0) return alert("እባክህ የውርርድ መጠን አስገባ!");
+        
+        betAmount = input;
+        document.getElementById('bet-display').innerText = betAmount + " ETH";
+
+        // Web3 Wallet Connection (ለሙከራ ዝም ብሎ ያልፋል)
+        if (window.ethereum) {
+            try {
+                await window.ethereum.request({ method: 'eth_requestAccounts' });
+                document.getElementById('wallet-status').innerText = "Connected";
+            } catch (e) { console.log("Wallet connection rejected"); }
+        } else {
+            document.getElementById('wallet-status').innerText = "No Wallet Found";
+        }
+
+        // የማይክሮፎን ፍቃድ መጠየቅ
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            const audioCtx = new AudioContext();
+            analyser = audioCtx.createAnalyser();
+            audioCtx.createMediaStreamSource(stream).connect(analyser);
+            analyser.fftSize = 256;
+            dataArray = new Uint8Array(analyser.frequencyBinCount);
+            
+            // UI ቀይር
+            document.getElementById('overlay').style.display = 'none';
+            document.getElementById('cashout-btn').style.display = 'block';
+            
+            // ጌሙን ጀምር
+            game = new Phaser.Game(config);
+            isPlaying = true;
+
+            // Anti-Cheat (Silent Zone) በየ 4 ሰከንዱ
+            setInterval(() => {
+                if(!isPlaying) return;
+                isSilentZone = Math.random() > 0.75;
+                document.getElementById('warning-zone').style.visibility = isSilentZone ? 'visible' : 'hidden';
+                if(isSilentZone) building.setTint(0xff4444); // ቀይ ይሆናል
+                else building.setTint(0x333344);
+            }, 4000);
+
+        } catch (err) {
+            alert("ማይክራፎኑን መክፈት አልተቻለም። እባክህ የስልክህን Overlay አፖች ዝጋ ወይም በሴቲንግ ፍቃድ ስጥ!");
+            console.error(err);
+        }
+    }
+
+    // --- የጨዋታው ቀጣይነት ያለው ሎጂክ (Update Loop) ---
+    function update() {
+        if (!isPlaying || !analyser) return;
+
+        // የድምፅ መጠንን ለካ
+        analyser.getByteFrequencyData(dataArray);
+        let vol = dataArray.reduce((a, b) => a + b) / dataArray.length;
+
+        // የድምፅ መጠን መለኪያውን አሳየው
+        document.getElementById('vol-fill').style.height = vol + '%';
+
+        // --- ፕሮፌሽናል ጩኸት እና ህንፃ ሎጂክ ---
+        if (vol > 45) { // ጩኸት ካለ
+            if (isSilentZone) {
+                // 'ዝም በል' በሚልበት ሰዓት ከጮኸ - ቅጣት!
+                endGame("ተያዝክ! ዝምታ በተፈለገበት ሰዓት ጮሃሃል። Multiplier Reset!");
+            } else {
+                // በትክክል ከጮኸ - ተጫዋቹ ይዘልላል፣ ህንፃው ይረጋጋል
+                player.setVelocityY(-350);
+                multiplier += 0.01; // Multiplier ይጨምራል
+                
+                // ህንፃው ቀስ በቀስ ወደ ላይ ይመለሳል (ይረጋጋል)
+                if(building.y > 650) building.y -= 1; 
+                buildingHealth = Math.min(100, buildingHealth + 1);
+            }
+        } else {
+            // ዝም ካለ - ህንፃው ተደርምሶ ከስሩ እያለቀ ይሄዳል (ይወድቃል)
+            building.y += 2.5; 
+            buildingHealth -= 0.5;
+            
+            // የፍርስራሽ ድንጋዮች ሲረግፉ
+            if(Math.random() > 0.5) createDebris(this);
+        }
+
+        // Multiplier-ኡን በስክሪኑ ላይ አሳይ
+        document.getElementById('multiplier-display').innerText = multiplier.toFixed(2) + "x";
+
+        // --- ጌም ኦቨር ሎጂክ ---
+        // ህንፃው ከስክሪን ከወጣ ወይም ተጫዋቹ ህንፃው ላይ ሳይሆን ከወደቀ
+        if (building.y > 900 || player.y > 660) {
+            endGame("ህንፃው ተደርምሷል! ተሸንፈሃል።");
+        }
+    }
+
+    // --- የፍርስራሽ ድንጋዮች መፍጠሪያ ---
+    function createDebris(scene) {
+        const debris = scene.physics.add.image(building.x + (Math.random() - 0.5) * 300, building.y - 150, 'debris')
+            .setScale(Math.random() * 0.4)
+            .setTint(0x555566);
+        debris.setVelocityY(Math.random() * 200 + 100);
+        debris.setVelocityX((Math.random() - 0.5) * 100);
+        scene.time.delayedCall(1500, () => debris.destroy());
+    }
+
+    // --- Cashout የማድረጊያ ፋንክሽን ---
+    function handleCashout() {
+        if (!isPlaying) return;
+        let finalWin = (betAmount * multiplier).toFixed(4);
+        isPlaying = false;
+        
+        // አኒሜሽን እና መልዕክት
+        document.getElementById('multiplier-display').style.color = "#00ffcc";
+        alert(`ትልቅ ድል! ${finalWin} ETH ወደ ዋሌትህ ተልኳል። 🎉`);
+        
+        // Web3 Transaction Logic እዚህ ጋር ይታከላል
+        
+        location.reload();
+    }
+
+    // --- ጌም ኦቨር ፋንክሽን ---
+    function endGame(msg) {
+        isPlaying = false;
+        player.setTint(0xff0000); // ተጫዋቹ ቀይ ይሆናል
+        building.setTint(0x000000); // ህንፃው ይጠቁራል
+        
+        document.getElementById('multiplier-display').style.color = "#ff4444";
+        document.getElementById('multiplier-display').innerText = "0.00x";
+
+        alert(msg);
+        location.reload();
+    }
+</script>
+
+</body>
+</html>
